@@ -221,10 +221,22 @@
         return sum % 10 === 0;
     }    
 
-    function validateField(input, type = 'ID') {
+    // 🌟 修正 1：加入 isRequired 參數，送出表單時強制檢查不可為空
+    function validateField(input, type = 'ID', isRequired = false) {
+        if (!input) return false;
         const hint = input.nextElementSibling;
         const val = input.value.trim();
+
         if (!val) {
+            if (isRequired) {
+                input.classList.add('input-error');
+                input.classList.remove('border-emerald-500');
+                if (hint) {
+                    hint.innerText = type === 'ID' ? "⚠️ 請填寫身分證字號" : "⚠️ 請填寫手機號碼";
+                    hint.classList.remove('hidden');
+                }
+                return false;
+            }
             input.classList.remove('input-error', 'border-emerald-500');
             if (hint) hint.classList.add('hidden');
             return true; 
@@ -236,6 +248,7 @@
             if (isValid) input.value = toHalfWidth(val).toUpperCase();
         } else if (type === 'PHONE') {
             isValid = isValidTaiwanPhone(val);
+            if (isValid) input.value = toHalfWidth(val);
         }
 
         if (isValid) {
@@ -314,7 +327,12 @@ eventConfig = {
     transportMode: target.transportMode || target["交通方式"] || "包車", // 🌟 抓取交通模式
     memberFee: parseInt(target.memberFee !== undefined ? target.memberFee : (target["會員報名費"] || 0)) || 0,
     guestFee: parseInt(target.guestFee !== undefined ? target.guestFee : (target["非會員報名費"] || 0)) || 0,
-    needId: isTrue(target.needId !== undefined ? target.needId : (target["需要身分證"] || target["(需要身分證)"])),
+    // 在 window.onload 的 if (target) 內，將 needId 改為以下寫法：
+    needId: isTrue(
+        target.needId !== undefined && target.needId !== "" 
+        ? target.needId 
+        : (target["需要身分證"] || target["(需要身分證)"] || target["（需要身分證）"])
+    ),
     menuPhotoUrl: target.menuPhotoUrl || target.menu_photo || target["菜單照片連結"] || "", 
     banquetMenu: parsedMenu 
 };
@@ -610,15 +628,23 @@ function checkTransportLogic() {
                 }
             }
 
+            // 在 submitForm(event) 內，替換主要報名者與訪客驗證段落：
             if (eventConfig.needId) {
-                if (!validateField(mainIDInput, 'ID')) { 
-                    showToast("主要報名者身分證字號有誤", "error");
+                if (!validateField(mainIDInput, 'ID', true)) { 
+                    showToast("請正確填寫主要報名者身分證字號", "error");
                     mainIDInput.focus();
                     return;
                 }
+                const mainBdayInput = document.getElementById('mainBirthday');
                 if (!mainBirthday) { 
-                    showToast("請選擇主要報名者生日", "error"); 
+                    showToast("請選擇主要報名者出生年月日", "error");
+                    if (mainBdayInput) {
+                        mainBdayInput.classList.add('input-error');
+                        mainBdayInput.focus();
+                    }
                     return; 
+                } else if (mainBdayInput) {
+                    mainBdayInput.classList.remove('input-error');
                 }
             }
 
@@ -659,21 +685,29 @@ function checkTransportLogic() {
                     return; 
                 }
                 
-                if (!validateField(phoneInput, 'PHONE')) {
-                    showToast(`訪客 ${i+1} 電話格式有誤 (需09開頭10碼)`, "error");
+                // 在 submitForm(event) 的訪客迴圈內，將電話與身分證驗證改為傳入 true：
+                if (!validateField(phoneInput, 'PHONE', true)) {
+                    showToast(`請正確填寫訪客 ${i+1} 電話 (需09開頭10碼)`, "error");
                     phoneInput.focus();
                     return;
                 }
                 
                 if (eventConfig.needId) {
-                    if (!validateField(idInput, 'ID')) {
-                        showToast(`訪客 ${i+1} 身分證字號有誤`, "error");
+                    if (!validateField(idInput, 'ID', true)) {
+                        showToast(`請正確填寫訪客 ${i+1} 身分證字號`, "error");
                         idInput.focus();
                         return;
                     }
+                    const bdayInput = pBirthdays[i];
                     if (!bday) { 
-                        showToast(`請選擇訪客 ${i+1} 生日`, "error"); 
+                        showToast(`請選擇訪客 ${i+1} 出生年月日`, "error");
+                        if (bdayInput) {
+                            bdayInput.classList.add('input-error');
+                            bdayInput.focus();
+                        }
                         return; 
+                    } else if (bdayInput) {
+                        bdayInput.classList.remove('input-error');
                     }
                 }
 

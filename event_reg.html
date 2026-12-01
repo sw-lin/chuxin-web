@@ -1508,6 +1508,47 @@ function generateLineStats() {
     });
 }
         
+/**
+ * 將西元日期字串轉換為民國紀年格式
+ * @param {string} dateStr - 原始日期 (支援 YYYY-MM-DD、YYYY/MM/DD 或 ISO 時間字串)
+ * @param {string} format - 'slash' -> 062/09/23 (預設) | 'compact' -> 0620923 (純7碼) | 'short' -> 62/09/23
+ */
+function formatToROCDate(dateStr, format = 'slash') {
+    if (!dateStr) return "";
+    const cleanStr = String(dateStr).trim();
+
+    // 優先匹配 YYYY-MM-DD 或 YYYY/MM/DD (包含 ISO 字串開頭)
+    const match = cleanStr.match(/^(\d{2,4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (match) {
+        const rawYear = parseInt(match[1], 10);
+        const month = match[2].padStart(2, '0');
+        const day = match[3].padStart(2, '0');
+
+        // 若年份大於 1911 則減去 1911 轉為民國年；若原本就是民國年則直接沿用
+        const rocYear = rawYear > 1911 ? rawYear - 1911 : rawYear;
+        const rocYearPadded = String(rocYear).padStart(3, '0');
+
+        if (format === 'compact') return `${rocYearPadded}${month}${day}`; // 例：0620923
+        if (format === 'short') return `${rocYear}/${month}/${day}`;       // 例：62/09/23
+        return `${rocYearPadded}/${month}/${day}`;                          // 例：062/09/23
+    }
+
+    // 備援處理：若為其他可解析的日期格式
+    const d = new Date(cleanStr);
+    if (!isNaN(d.getTime())) {
+        const rocYear = d.getFullYear() - 1911;
+        const rocYearPadded = String(rocYear).padStart(3, '0');
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+
+        if (format === 'compact') return `${rocYearPadded}${month}${day}`;
+        if (format === 'short') return `${rocYear}/${month}/${day}`;
+        return `${rocYearPadded}/${month}/${day}`;
+    }
+
+    return cleanStr;
+}
+
 function exportInsuranceCSV() {
     const regs = allData.registrations || [];
     if (regs.length === 0) {
@@ -1522,7 +1563,10 @@ function exportInsuranceCSV() {
         // 抓取欄位並清理資料
         const name = (r["姓名"] || "").replace(/[\r\n,]/g, " ");
         const id = (r["身分證"] || r["身分證字號"] || "").replace(/[\r\n,]/g, " ");
-        const bday = (r["生日"] || "").replace(/[\r\n,]/g, " ");
+        const rawBday = (r["生日"] || r["出生日期"] || r["出生年月日"] || "").replace(/[\r\n,]/g, " ");
+        
+        // 轉換為民國紀年（預設 'slash' 輸出 062/09/23；若保險公司系統需純7碼請改為 'compact' 輸出 0620923）
+        const bday = formatToROCDate(rawBday, 'slash');
         const phone = (r["電話"] || "").replace(/[\r\n,]/g, " ");
 
         // 組合成一行
@@ -1538,12 +1582,12 @@ function exportInsuranceCSV() {
     const eventName = document.getElementById('eventSelector')?.value || "活動";
     link.download = `保險名冊_${eventName}_${new Date().toLocaleDateString()}.csv`;
     
-    document.body.appendChild(link); // 建議加入這一行以增加瀏覽器相容性
+    document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link); // 下載完移除
+    document.body.removeChild(link);
     
     showToast("📂 CSV 匯出完成");
-}        
+}       
 
 // --- 🌟 行政看板數據計算函式 (全新三態交通邏輯 + 智慧餐食統計 + 發送餐飲名冊) ---
 function updateAdminStats(list) {

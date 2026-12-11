@@ -106,6 +106,10 @@
                 <button id="subtab-expense" onclick="switchApplyMode('expense')" class="flex-1 py-2.5 rounded-xl font-black text-sm bg-white shadow-sm text-emerald-900 transition-all">
                     <i class="fas fa-file-invoice-dollar mr-1"></i>支出請款
                 </button>
+                <!-- 🌟 新增：開放所有幹部使用的結餘入庫頁籤 -->
+                <button id="subtab-surplus" onclick="switchApplyMode('surplus')" class="flex-1 py-2.5 rounded-xl font-bold text-sm text-gray-500 hover:text-teal-700 transition-all">
+                    <i class="fas fa-piggy-bank mr-1"></i>結餘入庫
+                </button>
                 <button id="subtab-income" onclick="switchApplyMode('income')" class="flex-1 py-2.5 rounded-xl font-bold text-sm text-gray-500 hidden hover:text-emerald-700 transition-all">
                     <i class="fas fa-hand-holding-usd mr-1"></i>新增收入 (財務專用)
                 </button>
@@ -145,7 +149,7 @@
                     <div id="receiptSection" class="bg-orange-50/50 p-4 rounded-xl border border-orange-100">
                         <label class="flex items-center gap-2 cursor-pointer mb-2 w-max">
                             <input type="checkbox" id="hasReceipt" class="w-4 h-4 text-emerald-600 rounded" onchange="toggleReceiptInput()">
-                            <span class="font-bold text-orange-800 text-sm">檢附單據 (拍照上傳)</span>
+                            <span id="receiptLabel" class="font-bold text-orange-800 text-sm">檢附單據 (拍照上傳)</span>
                         </label>
                         
                         <div id="receiptInputContainer" class="hidden mt-2 space-y-2">
@@ -528,6 +532,7 @@
             }
         }
 
+        // 1. 總覽計算：確保「收入」也必須是「已結案」才計入總收入，避免待確認款項提前灌水
         function calculateSummary() {
             let totalIncome = 0;
             let totalExpense = 0;
@@ -535,10 +540,9 @@
             allRecords.forEach(r => {
                 const amt = Number(r.amount) || 0;
                 if (r.status !== '已作廢') {
-                    if (r.type === '收入') {
+                    if (r.type === '收入' && r.status === '已結案') {
                         totalIncome += amt;
                     } 
-                    // 🌟 關鍵修正：將「已辦理沖銷」也視為已完成的支出，算進總支出中！
                     else if (r.type === '支出' && (r.status === '已結案' || r.status === '已辦理沖銷')) {
                         totalExpense += amt;
                     }
@@ -550,13 +554,14 @@
             document.getElementById('statBalance').innerText = `NT$ ${(totalIncome - totalExpense).toLocaleString()}`;
         }
 
+        // 2. 列表渲染：支援「待處理」篩選結餘入庫、顯示「待財務確認」標籤與財務確認按鈕
         function renderRecords() {
             const container = document.getElementById('recordsContainer');
             let filtered = allRecords;
 
-            // 🌟 關鍵修正：待辦清單中，同時排除「已結案」、「已作廢」與「已辦理沖銷」
+            // 🌟 待辦清單同時包含未結案的支出與「待財務確認」的結餘入庫
             if (currentFilter === 'pending') {
-                filtered = allRecords.filter(r => r.type === '支出' && r.status !== '已結案' && r.status !== '已作廢' && r.status !== '已辦理沖銷');
+                filtered = allRecords.filter(r => r.status !== '已結案' && r.status !== '已作廢' && r.status !== '已辦理沖銷');
             } else if (currentFilter === '收入' || currentFilter === '支出') {
                 filtered = allRecords.filter(r => r.type === currentFilter);
             }
@@ -573,56 +578,53 @@
                 const isIncome = r.type === '收入';
                 const isCanceled = r.status === '已作廢';
                 const isClosed = r.status === '已結案';
-                const isOffset = r.status === '已辦理沖銷'; // 🌟 新增狀態判斷
-                const isReturned = r.status === '被退回'; // 🌟 新增判斷是否被退回
+                const isOffset = r.status === '已辦理沖銷';
+                const isReturned = r.status === '被退回';
+                const isPendingConfirm = r.status === '待財務確認';
 
                 let statusColor = 'bg-amber-100 text-amber-800 animate-pulse';
                 if (isClosed) statusColor = 'bg-emerald-100 text-emerald-800';
                 if (isCanceled) statusColor = 'bg-gray-200 text-gray-500 line-through';
-                if (isReturned) statusColor = 'bg-rose-100 text-rose-700 animate-pulse'; // 🌟 退回狀態顯示醒目的紅色
-                if (isOffset) statusColor = 'bg-purple-100 text-purple-800'; // 🌟 給「沖銷」一個專屬紫色標籤
+                if (isReturned) statusColor = 'bg-rose-100 text-rose-700 animate-pulse';
+                if (isOffset) statusColor = 'bg-purple-100 text-purple-800';
+                if (isPendingConfirm) statusColor = 'bg-teal-100 text-teal-800 animate-pulse';
 
                 let actionBtnHtml = '';
-                let canAudit = false; // 🌟 關鍵防呆標記：用來記錄當下使用者是否正在以「主管」身分審核
+                let canAudit = false;
 
                 if (!isCanceled) {
                     if (!isIncome) {
-                        // 🌟 會長簽核：改為開啟「簽核審查彈窗」
                         if (r.status === '待會長核准' && auth.role === '會長') {
                             actionBtnHtml += `<button onclick="openAuditModal(${r.rowIndex}, 'approve')" class="mt-2 text-[11px] font-bold bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-xl shadow-sm transition mr-1"><i class="fas fa-clipboard-check mr-1"></i>審查與核准</button>`;
-                            canAudit = true; // 標記為審查者
+                            canAudit = true;
                         } 
-                        // 🌟 財務撥款：改為開啟「簽核審查彈窗」
                         else if (r.status === '待財務撥款' && auth.role === '財務') {
                             actionBtnHtml += `<button onclick="openAuditModal(${r.rowIndex}, 'fund')" class="mt-2 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-xl shadow-sm transition mr-1"><i class="fas fa-clipboard-check mr-1"></i>審查與撥款</button>`;
-                            canAudit = true; // 標記為審查者
+                            canAudit = true;
                         } 
-                        // 簽收結案保持不變
                         else if (r.status === '待申請人簽收' && (auth.name === r.applicant || auth.role === '會長')) {
                             actionBtnHtml += `<button onclick="updateStatus(${r.rowIndex}, 'sign')" class="mt-2 text-[11px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 rounded-xl shadow-sm transition mr-1"><i class="fas fa-signature mr-1"></i>簽收結案</button>`;
                         }
+                    } else {
+                        // 🌟 新增：財務審核「結餘入庫」確認收款按鈕
+                        if (isPendingConfirm && (auth.role === '財務' || auth.role === 'Admin')) {
+                            actionBtnHtml += `<button onclick="openAuditModal(${r.rowIndex}, 'confirm_income')" class="mt-2 text-[11px] font-bold bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 rounded-xl shadow-sm transition mr-1"><i class="fas fa-check-double mr-1"></i>審查與確認入庫</button>`;
+                            canAudit = true;
+                        }
                     }
 
-                    // 🌟 嚴格限制修改權限：
-                    // 條件 1：狀態是「待會長核准」或「被退回」
-                    // 條件 2：是申請者本人
-                    // 條件 3：當下身份「不是審核者 (!canAudit)」(避免跟審核鍵打架)
-                    if ((r.status === '待會長核准' || r.status === '被退回') && auth.name === r.applicant && !canAudit) {
+                    // 🌟 申請人於「待會長核准」、「待財務確認」或「被退回」時可修改/作廢
+                    if ((r.status === '待會長核准' || r.status === '待財務確認' || r.status === '被退回') && auth.name === r.applicant && !canAudit) {
                         actionBtnHtml += `<button onclick="openEditModal(${r.rowIndex})" class="mt-2 text-[11px] font-bold bg-gray-50 hover:bg-gray-100 text-blue-600 border border-blue-100 px-3 py-1.5 rounded-xl transition mr-1"><i class="fas fa-edit"></i> 修改/作廢</button>`;
                     }
                     
-                    // 🌟 辦理沖銷/追回按鈕：當單子已結案時，僅開放「財務」執行
-                    if (isClosed && (auth.role === '財務')) {
+                    if (!isIncome && isClosed && (auth.role === '財務')) {
                         actionBtnHtml += `<button onclick="openOffsetModal(${r.rowIndex})" class="mt-2 text-[11px] font-bold bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 px-3 py-1.5 rounded-xl transition mr-1 shadow-sm"><i class="fas fa-undo-alt mr-1"></i>辦理沖銷/追回</button>`;
                     }
                 }
 
-                const receiptBtnHtml = r.receiptUrl ? `<a href="${r.receiptUrl}" target="_blank" class="text-[10px] text-orange-600 font-bold bg-orange-50 px-2.5 py-1 rounded-lg border border-orange-200 hover:bg-orange-100 transition inline-flex items-center gap-1"><i class="fas fa-receipt"></i>單據</a>` : '';
-                
-                // M欄：作廢說明
+                const receiptBtnHtml = r.receiptUrl ? `<a href="${r.receiptUrl}" target="_blank" class="text-[10px] text-orange-600 font-bold bg-orange-50 px-2.5 py-1 rounded-lg border border-orange-200 hover:bg-orange-100 transition inline-flex items-center gap-1"><i class="fas fa-receipt"></i>${isIncome ? '憑證' : '單據'}</a>` : '';
                 const cancelNoteHtml = (isCanceled && r.cancelNote) ? `<div class="text-[11px] text-red-600 font-bold mt-2 bg-red-50 p-2.5 rounded-xl border border-red-100"><i class="fas fa-exclamation-circle mr-1"></i>作廢原因：${r.cancelNote}</div>` : '';
-                
-                // 🌟 R欄：修改與簽核歷程紀錄 (藍色醒目面板)
                 const historyHtml = r.historyLog ? `
                     <div class="mt-2.5 p-3 bg-blue-50/80 rounded-xl border border-blue-100 text-xs text-blue-900 space-y-1">
                         <div class="flex items-center gap-1.5 font-black text-blue-700 border-b border-blue-200/50 pb-1">
@@ -643,7 +645,6 @@
                                 <span class="font-black text-gray-800 text-sm ${isCanceled ? 'line-through text-gray-400' : ''}">${r.category}</span>
                                 <span class="text-[10px] text-gray-400 font-bold tracking-wider">(${r.id})</span>
                             </div>
-                            <!-- 保持乾淨的原始用途說明 (E欄) -->
                             <div class="text-xs text-gray-700 font-bold leading-relaxed">
                                 <span class="text-gray-400 text-[11px] font-normal">用途說明：</span>${r.desc || '無摘要說明'}
                             </div>
@@ -672,18 +673,160 @@
             container.innerHTML = html;
         }
 
+        // ================= 🌟 填寫請款表單專區 🌟 =================
+        // 3. 切換申請模式（expense / surplus / income）
+        function switchApplyMode(mode) {
+            if (mode === 'income' && auth.role !== '財務' && auth.role !== '會長' && auth.role !== 'Admin') {
+                showToast("❌ 權限不足：只有財務幹部與會長能執行直接入帳作業");
+                return;
+            }
+
+            applyMode = mode;
+            const activeClass = 'flex-1 py-2.5 rounded-xl font-black text-sm bg-white shadow-sm text-emerald-900 transition-all';
+            const inactiveClass = 'flex-1 py-2.5 rounded-xl font-bold text-sm text-gray-500 hover:text-emerald-700 transition-all';
+
+            document.getElementById('subtab-expense').className = mode === 'expense' ? activeClass : inactiveClass;
+            document.getElementById('subtab-surplus').className = mode === 'surplus' ? activeClass : inactiveClass;
+            document.getElementById('subtab-income').className = mode === 'income' ? activeClass : inactiveClass;
+            
+            const titleMap = {
+                'expense': '新增支出請款',
+                'surplus': '申請活動結餘入庫（送出後通知財務核收）',
+                'income': '新增入帳紀錄（直接結案）'
+            };
+            document.getElementById('formTitle').innerText = titleMap[mode];
+
+            // 支出與結餘入庫皆可上傳單據/匯款截圖，僅財務直接入帳隱藏
+            document.getElementById('receiptSection').classList.toggle('hidden', mode === 'income');
+            const receiptLabel = document.getElementById('receiptLabel');
+            if (receiptLabel) {
+                receiptLabel.innerText = mode === 'surplus' ? '檢附匯款/繳交憑證 (拍照上傳，選填)' : '檢附單據 (拍照上傳)';
+            }
+
+            const selectEl = document.getElementById('recordCategory');
+            selectEl.innerHTML = '';
+
+            if (mode === 'expense') {
+                const roleCategories = expenseCategoryMap[auth.role] || ["其他"];
+                roleCategories.forEach(cat => {
+                    const opt = document.createElement('option');
+                    opt.value = cat;
+                    opt.innerText = cat;
+                    selectEl.appendChild(opt);
+                });
+            } else if (mode === 'surplus') {
+                const surplusCategories = ["活動結餘入庫", "代收款項繳回", "預支餘款繳回", "其他結餘入庫"];
+                surplusCategories.forEach(cat => {
+                    const opt = document.createElement('option');
+                    opt.value = cat;
+                    opt.innerText = cat;
+                    selectEl.appendChild(opt);
+                });
+            } else {
+                const incomeCategories = ["會員會費", "個人捐款", "前期結餘", "其他收入"];
+                incomeCategories.forEach(cat => {
+                    const opt = document.createElement('option');
+                    opt.value = cat;
+                    opt.innerText = cat;
+                    selectEl.appendChild(opt);
+                });
+            }
+        }
+
+        // 4. 送出表單：帶入 isSurplus 標記給後端判斷初始狀態與 LINE 通知對象
+        async function submitRecord() {
+            const date = document.getElementById('recordDate').value;
+            const category = document.getElementById('recordCategory').value;
+            const amount = document.getElementById('recordAmount').value;
+            const desc = document.getElementById('recordDesc').value;
+            const hasReceipt = document.getElementById('hasReceipt').checked;
+
+            if (!date || !amount || amount <= 0) {
+                alert("請填寫正確的日期與金額！");
+                return;
+            }
+
+            const payload = {
+                type: 'submit_finance_record',
+                key: auth.key,
+                recordType: applyMode === 'expense' ? '支出' : '收入',
+                isSurplus: applyMode === 'surplus', // 🌟 標記為幹部結餘入庫申請
+                date: date,
+                category: category,
+                amount: amount,
+                description: desc,
+                applicantName: auth.name,
+                applicantRole: auth.role,
+                hasReceipt: (applyMode !== 'income' && hasReceipt),
+                fileData: selectedReceiptBase64,
+                fileName: selectedReceiptName
+            };
+
+            showLoading(true, applyMode === 'surplus' ? "送出結餘入庫申請中..." : "送出請款表單中...");
+            try {
+                const res = await fetch(GAS_URL, { method: 'POST', body: JSON.stringify(payload) });
+                const result = await res.json();
+
+                if (result.result === 'SUCCESS') {
+                    showToast("✅ " + result.message);
+                    document.getElementById('recordAmount').value = '';
+                    document.getElementById('recordDesc').value = '';
+                    document.getElementById('hasReceipt').checked = false;
+                    selectedReceiptBase64 = null;
+                    toggleReceiptInput();
+                    document.getElementById('receiptStatus').classList.add('hidden');
+                    switchView('list');
+                } else {
+                    showToast("❌ 提交失敗：" + result.message);
+                }
+            } catch (err) {
+                showToast("❌ 網路異常，無法連線至資料庫");
+            }
+            showLoading(false);
+        }
+
+        // ================= 🌟 主管簽核與審查機制專區 🌟 =================
+        let currentAuditAction = '';
+        
+        // 5. 審查彈窗：新增 confirm_income 按鈕樣式
+        function openAuditModal(rowIndex, actionType) {
+            const record = allRecords.find(r => r.rowIndex === rowIndex);
+            if(!record) return;
+
+            document.getElementById('auditRowIndex').value = record.rowIndex;
+            currentAuditAction = actionType;
+
+            document.getElementById('auditDate').innerText = record.date;
+            document.getElementById('auditCategory').innerText = record.category;
+            document.getElementById('auditAmount').innerText = "NT$ " + Number(record.amount).toLocaleString();
+            document.getElementById('auditDesc').innerText = record.desc || '無';
+            document.getElementById('auditComment').value = '';
+
+            const submitBtn = document.getElementById('auditSubmitBtn');
+            if(actionType === 'approve') {
+                submitBtn.innerText = '確認核准';
+                submitBtn.className = 'py-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-black text-sm shadow-md transition';
+            } else if(actionType === 'fund') {
+                submitBtn.innerText = '確認撥款';
+                submitBtn.className = 'py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-sm shadow-md transition';
+            } else if(actionType === 'confirm_income') {
+                submitBtn.innerText = '確認收款入庫';
+                submitBtn.className = 'py-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl font-black text-sm shadow-md transition';
+            }
+
+            document.getElementById('auditModal').classList.remove('hidden');
+            document.getElementById('auditModal').classList.add('flex');
+        }
+
         // ================= 🌟 財務修改機制專區 🌟 =================
+        // 6. 修改彈窗：補入結餘入庫類別與「待財務確認」作廢權限
         function openEditModal(rowIndex) {
             const record = allRecords.find(r => r.rowIndex === rowIndex);
             if(!record) return;
 
             document.getElementById('editRowIndex').value = record.rowIndex;
-            
-            // 狀態標籤
-            const badgeEl = document.getElementById('editModalStatusBadge');
-            badgeEl.innerText = record.status;
+            document.getElementById('editModalStatusBadge').innerText = record.status;
 
-            // 處理日期格式兼容 YYYY/MM/DD -> YYYY-MM-DD
             let formattedDate = record.date;
             if(formattedDate.includes('/')) formattedDate = formattedDate.replace(/\//g, '-');
             document.getElementById('editDate').value = formattedDate;
@@ -695,7 +838,7 @@
             
             let categories = [];
             if (record.type === '收入') {
-                categories = ["會員會費", "個人捐款", "前期結餘", "其他收入"];
+                categories = ["活動結餘入庫", "代收款項繳回", "預支餘款繳回", "其他結餘入庫", "會員會費", "個人捐款", "前期結餘", "其他收入"];
             } else {
                 categories = expenseCategoryMap[record.role || auth.role] || ["場地費用", "活動雜支", "文書雜支", "其他"];
             }
@@ -710,9 +853,7 @@
                 selectEl.appendChild(opt);
             });
 
-            // 🌟 判斷是否顯示彈窗內的「作廢按鈕」
-            // 條件：如果狀態為「待會長核准」且（是申請人本人 或 是會長/財務）
-            const canCancel = (record.status === '待會長核准') && (auth.name === record.applicant || auth.role === '會長' || auth.role === '財務');
+            const canCancel = (record.status === '待會長核准' || record.status === '待財務確認') && (auth.name === record.applicant || auth.role === '會長' || auth.role === '財務');
             const cancelContainer = document.getElementById('modalCancelContainer');
             if (canCancel) {
                 cancelContainer.classList.remove('hidden');
@@ -734,37 +875,6 @@
         function closeEditModal() {
             document.getElementById('editModal').classList.add('hidden');
             document.getElementById('editModal').classList.remove('flex');
-        }
-
-        // ================= 🌟 主管簽核與審查機制專區 🌟 =================
-        let currentAuditAction = '';
-        
-        function openAuditModal(rowIndex, actionType) {
-            const record = allRecords.find(r => r.rowIndex === rowIndex);
-            if(!record) return;
-
-            document.getElementById('auditRowIndex').value = record.rowIndex;
-            currentAuditAction = actionType;
-
-            // 填入唯讀的原始資料
-            document.getElementById('auditDate').innerText = record.date;
-            document.getElementById('auditCategory').innerText = record.category;
-            document.getElementById('auditAmount').innerText = "NT$ " + Number(record.amount).toLocaleString();
-            document.getElementById('auditDesc').innerText = record.desc || '無';
-            document.getElementById('auditComment').value = '';
-
-            // 動態調整確認按鈕的樣式與文字
-            const submitBtn = document.getElementById('auditSubmitBtn');
-            if(actionType === 'approve') {
-                submitBtn.innerText = '確認核准';
-                submitBtn.className = 'py-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-black text-sm shadow-md transition';
-            } else if(actionType === 'fund') {
-                submitBtn.innerText = '確認撥款';
-                submitBtn.className = 'py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-sm shadow-md transition';
-            }
-
-            document.getElementById('auditModal').classList.remove('hidden');
-            document.getElementById('auditModal').classList.add('flex');
         }
 
         function closeAuditModal() {
@@ -1006,43 +1116,6 @@
             showLoading(false);
         }
 
-        // ================= 🌟 填寫請款表單專區 🌟 =================
-        function switchApplyMode(mode) {
-            // 🌟 嚴格防護：檢查若要切換到 'income'（入帳），必須確認當前身分為「財務」或「會長」
-            if (mode === 'income' && auth.role !== '財務' && auth.role !== '會長') {
-                showToast("❌ 權限不足：只有財務幹部與會長能執行入帳作業");
-                return; // 直接攔截，不予切換
-            }
-
-            applyMode = mode;
-            document.getElementById('subtab-expense').className = mode === 'expense' ? 'flex-1 py-2.5 rounded-xl font-black text-sm bg-white shadow-sm text-emerald-900 transition-all' : 'flex-1 py-2.5 rounded-xl font-bold text-sm text-gray-500 hover:text-emerald-700 transition-all';
-            document.getElementById('subtab-income').className = mode === 'income' ? 'flex-1 py-2.5 rounded-xl font-black text-sm bg-white shadow-sm text-emerald-900 transition-all' : 'flex-1 py-2.5 rounded-xl font-bold text-sm text-gray-500 hover:text-emerald-700 transition-all';
-            
-            document.getElementById('formTitle').innerText = mode === 'expense' ? '新增支出請款' : '新增入帳紀錄';
-            document.getElementById('receiptSection').classList.toggle('hidden', mode === 'income');
-
-            const selectEl = document.getElementById('recordCategory');
-            selectEl.innerHTML = '';
-
-            if (mode === 'expense') {
-                const roleCategories = expenseCategoryMap[auth.role] || ["其他"];
-                roleCategories.forEach(cat => {
-                    const opt = document.createElement('option');
-                    opt.value = cat;
-                    opt.innerText = cat;
-                    selectEl.appendChild(opt);
-                });
-            } else {
-                const incomeCategories = ["會員會費", "個人捐款", "前期結餘", "其他收入"];
-                incomeCategories.forEach(cat => {
-                    const opt = document.createElement('option');
-                    opt.value = cat;
-                    opt.innerText = cat;
-                    selectEl.appendChild(opt);
-                });
-            }
-        }
-
         function toggleReceiptInput() {
             const isChecked = document.getElementById('hasReceipt').checked;
             document.getElementById('receiptInputContainer').classList.toggle('hidden', !isChecked);
@@ -1071,56 +1144,6 @@
                 reader.onload = () => resolve(reader.result);
                 reader.onerror = error => reject(error);
             });
-        }
-
-        async function submitRecord() {
-            const date = document.getElementById('recordDate').value;
-            const category = document.getElementById('recordCategory').value;
-            const amount = document.getElementById('recordAmount').value;
-            const desc = document.getElementById('recordDesc').value;
-            const hasReceipt = document.getElementById('hasReceipt').checked;
-
-            if (!date || !amount || amount <= 0) {
-                alert("請填寫正確的日期與金額！");
-                return;
-            }
-
-            const payload = {
-                type: 'submit_finance_record',
-                key: auth.key,
-                recordType: applyMode === 'expense' ? '支出' : '收入',
-                date: date,
-                category: category,
-                amount: amount,
-                description: desc,
-                applicantName: auth.name,
-                applicantRole: auth.role,
-                hasReceipt: (applyMode === 'expense' && hasReceipt),
-                fileData: selectedReceiptBase64,
-                fileName: selectedReceiptName
-            };
-
-            showLoading(true, "送出請款表單中...");
-            try {
-                const res = await fetch(GAS_URL, { method: 'POST', body: JSON.stringify(payload) });
-                const result = await res.json();
-
-                if (result.result === 'SUCCESS') {
-                    showToast("✅ " + result.message);
-                    document.getElementById('recordAmount').value = '';
-                    document.getElementById('recordDesc').value = '';
-                    document.getElementById('hasReceipt').checked = false;
-                    selectedReceiptBase64 = null;
-                    toggleReceiptInput();
-                    document.getElementById('receiptStatus').classList.add('hidden');
-                    switchView('list');
-                } else {
-                    showToast("❌ 提交失敗：" + result.message);
-                }
-            } catch (err) {
-                showToast("❌ 網路異常，無法連線至資料庫");
-            }
-            showLoading(false);
         }
 
         function showLoading(show, text = "處理中...") {

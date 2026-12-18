@@ -253,8 +253,8 @@
                 // 🌟 新增邏輯：自動審核機制
                 // 計算目前已經連線的名單數量
                 const currentConnections = Object.keys(peerConnections).length;
-                if (currentConnections < 3) {
-                    // 低於三人自動同意（使用 setTimeout 確保卡片 DOM 已掛載完成）
+                if (currentConnections < 4) {
+                    // 低於四人自動同意（使用 setTimeout 確保卡片 DOM 已掛載完成）
                     setTimeout(() => {
                         if (window.acceptRequest) window.acceptRequest(userId);
                     }, 100);
